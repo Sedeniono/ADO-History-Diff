@@ -90,114 +90,19 @@ export async function GenerateCutoutsWithContext(
 {
     // We need all images to have loaded to get the correct extents of the elements.
     // https://stackoverflow.com/a/60382635/3740047
-    const imgPromises = [];
-    for (const img of originalHtmlElement.querySelectorAll("img")) {
-        if (!img.complete) {
-            const p = new Promise(resolve => { 
-                img.addEventListener("load", resolve);
-                img.addEventListener("error", resolve);
-            });
-            imgPromises.push(p);
-        }
+    await EnsureImagesLoaded(originalHtmlElement);
+
+    const { sortedCutouts, originalHeight } = CollectSortedCutouts(
+        originalHtmlElement, targetHtmlElementNames, numContextLines,
+        lineHeightInPixel, mergingToleranceInPixel);
+    if (sortedCutouts.length === 0) {
+        return {cutouts: [], originalHeight};
     }
 
-    if (imgPromises.length > 0) {
-        await Promise.all(imgPromises);
-    }
+    const mergedCutouts = MergeAndGenerateCutoutsForDOM(originalHtmlElement, mergingToleranceInPixel, sortedCutouts);
+    ScrollCutouts(mergedCutouts);
 
-    const origExtent = GetTopAndBottomIncludingMarginsOf(originalHtmlElement);
-    const origTop = origExtent.top;
-    const origBottom = origExtent.bottom;
-    if (origTop === null || origBottom === null) {
-        return {cutouts: [], originalHeight: 0};
-    }
-    const origHeight = origBottom - origTop;
-    
-    // +1 to ensure we really don't cut anything off. It also causes merging of
-    // contexts on successive lines.
-    const numContextInPixel = numContextLines * lineHeightInPixel + 1;
-
-    const origTargetNodes = originalHtmlElement.querySelectorAll(targetHtmlElementNames.join(","));
-    let individualCutouts = [];
-    for (const origTargetNode of origTargetNodes) {
-        const origTargetNodeExtent = GetTopAndBottomExcludingMarginsOf(origTargetNode);
-        const origTargetTop = origTargetNodeExtent.top;
-        let origTargetBottom = origTargetNodeExtent.bottom;
-        if (origTargetTop === null || origTargetBottom === null) {
-            continue; // No proper layout, so we cannot sensibly compute a cutout.
-        }
-
-        // If the target node is empty, ensure that we nevertheless show a meaningful context.
-        origTargetBottom = Math.max(origTargetBottom, origTargetTop + lineHeightInPixel);
-
-        // Get the top and bottom position of the "context" that we want to show. The positions are in pixels and relative
-        // to the top of `originalHtmlElement`. So contextTop=0 means at the very top, and contextBottom=originalRect.height
-        // means at the very bottom.
-        let curCutoutTop = Math.max(0, origTargetTop - numContextInPixel - origTop);
-        let curCutoutBottom = Math.max(curCutoutTop, Math.min(origBottom, origTargetBottom + numContextInPixel) - origTop);
-
-        if (curCutoutTop <= mergingToleranceInPixel) {
-            curCutoutTop = 0;
-        }
-        if (origHeight - curCutoutBottom <= mergingToleranceInPixel) {
-            curCutoutBottom = origHeight;
-        }
-
-        individualCutouts.push({top: curCutoutTop, bottom: curCutoutBottom});
-    }
-
-    // querySelectorAll() returns the elements in document order. Especially if tables are involved, later elements
-    // can have a top above the top of previous elements. For the merging below, we require elements sorted by top.
-    individualCutouts.sort((a, b) => a.top - b.top);
-
-    /** @type {Cutout[]} */
-    let cutouts = [];
-    let prevCutout = null;
-    for (const individualCutout of individualCutouts) {
-        // Merge successive overlapping cutouts.
-        if (prevCutout && prevCutout.bottom + mergingToleranceInPixel >= individualCutout.top) { 
-            prevCutout.top = Math.min(prevCutout.top, individualCutout.top);
-            prevCutout.bottom = Math.max(prevCutout.bottom, individualCutout.bottom);
-            const newPrevHeight = prevCutout.bottom - prevCutout.top;
-            prevCutout.div.style.height = `${newPrevHeight}px`;
-        }
-        else {
-            const newCutoutDiv = document.createElement("div");
-            const contextHeight = individualCutout.bottom - individualCutout.top;        
-            
-            // Main trick: Set the "overflow" and "height" to show only a cut-out of the original. Below, we will scroll
-            // its content to the desired position.
-            newCutoutDiv.style.cssText 
-                = `display: block; overflow: hidden; height: ${contextHeight}px;`;
-
-            // Deep clone the original html element.
-            for (const child of originalHtmlElement.childNodes) {
-                newCutoutDiv.appendChild(child.cloneNode(true));
-            }
-
-            prevCutout = {div: newCutoutDiv, top: individualCutout.top, bottom: individualCutout.bottom};
-            cutouts.push(prevCutout);
-        }
-    }
-
-    for (const cutout of cutouts) {
-        cutout.div.scroll({left: 0, top: cutout.top, behavior: "instant"});
-    }
-
-    // By assumption of the whole function, all images have already been loaded. Hence, the images' heights are valid above,
-    // and we should have scrolled to the correct position in the loop above. Nevertheless, somehow the browser's layout engine
-    // (and especially its "scroll anchoring" feature) can cause incorrect scrolling, especially if the browser's cache is 
-    // disabled. As a workaround, we apply the scrolling again in the next tick.
-    // https://stackoverflow.com/q/79424984/3740047
-    if (cutouts.length > 0) {
-        setTimeout(() => {
-            for (const cutout of cutouts) {
-                cutout?.div?.scroll({left: 0, top: cutout.top, behavior: "instant"});
-            }
-        }, 0);
-    }
-
-    return {cutouts, originalHeight: origHeight};
+    return {cutouts: mergedCutouts, originalHeight};
 }
 
 
@@ -290,4 +195,153 @@ function GetTopAndBottomIncludingMarginsOf(htmlNode)
         console.error('The overflow property of the htmlNode must be "auto" to get the correct height including margins.');
     }
     return GetTopAndBottomExcludingMarginsOf(htmlNode);
+}
+
+
+/**
+ * @param {HTMLElement} originalHtmlElement
+ */
+async function EnsureImagesLoaded(originalHtmlElement)
+{
+    const imgPromises = [];
+    for (const img of originalHtmlElement.querySelectorAll("img")) {
+        if (!img.complete) {
+            const p = new Promise(resolve => { 
+                img.addEventListener("load", resolve);
+                img.addEventListener("error", resolve);
+            });
+            imgPromises.push(p);
+        }
+    }
+
+    if (imgPromises.length > 0) {
+        await Promise.all(imgPromises);
+    }
+}
+
+
+/**
+ * @param {HTMLElement} originalHtmlElement
+ * @param {string[]} targetHtmlElementNames
+ * @param {number} numContextLines
+ * @param {number} lineHeightInPixel
+ * @param {number} mergingToleranceInPixel
+ * @returns {{sortedCutouts: {top: number; bottom: number}[], originalHeight: number}}
+ */
+function CollectSortedCutouts(
+    originalHtmlElement, targetHtmlElementNames, numContextLines, lineHeightInPixel, mergingToleranceInPixel)
+{
+    const origExtent = GetTopAndBottomIncludingMarginsOf(originalHtmlElement);
+    const origTop = origExtent.top;
+    const origBottom = origExtent.bottom;
+    if (origTop === null || origBottom === null) {
+        return {sortedCutouts: [], originalHeight: 0};
+    }
+    const origHeight = origBottom - origTop;
+
+    // +1 to ensure we really don't cut anything off. It also causes merging of
+    // contexts on successive lines.
+    const numContextInPixel = numContextLines * lineHeightInPixel + 1;
+
+    const origTargetNodes = originalHtmlElement.querySelectorAll(targetHtmlElementNames.join(","));
+
+    let cutouts = [];
+    for (const origTargetNode of origTargetNodes) {
+        const origTargetNodeExtent = GetTopAndBottomExcludingMarginsOf(origTargetNode);
+        const origTargetTop = origTargetNodeExtent.top;
+        let origTargetBottom = origTargetNodeExtent.bottom;
+        if (origTargetTop === null || origTargetBottom === null) {
+            continue; // No proper layout, so we cannot sensibly compute a cutout.
+        }
+
+        // If the target node is empty, ensure that we nevertheless show a meaningful context.
+        origTargetBottom = Math.max(origTargetBottom, origTargetTop + lineHeightInPixel);
+
+        // Get the top and bottom position of the "context" that we want to show. The positions are in pixels and relative
+        // to the top of `originalHtmlElement`. So contextTop=0 means at the very top, and contextBottom=originalRect.height
+        // means at the very bottom.
+        let curCutoutTop = Math.max(0, origTargetTop - numContextInPixel - origTop);
+        let curCutoutBottom = Math.max(curCutoutTop, Math.min(origBottom, origTargetBottom + numContextInPixel) - origTop);
+
+        if (curCutoutTop <= mergingToleranceInPixel) {
+            curCutoutTop = 0;
+        }
+        if (origHeight - curCutoutBottom <= mergingToleranceInPixel) {
+            curCutoutBottom = origHeight;
+        }
+
+        cutouts.push({top: curCutoutTop, bottom: curCutoutBottom});
+    }
+
+    // querySelectorAll() returns the elements in document order. Especially if tables are involved, later elements
+    // can have a top above the top of previous elements. For the merging of cutouts, we require elements sorted by top.
+    cutouts.sort((a, b) => a.top - b.top);
+
+    return {sortedCutouts: cutouts, originalHeight: origHeight};
+}
+
+
+/**
+ * Merges successive overlapping cutouts and creates the necessary elements for the DOM.
+ * 
+ * @param {HTMLElement} originalHtmlElement
+ * @param {number} mergingToleranceInPixel
+ * @param {{top: number; bottom: number}[]} sortedCutouts
+ */
+function MergeAndGenerateCutoutsForDOM(originalHtmlElement, mergingToleranceInPixel, sortedCutouts)
+{
+    /** @type {Cutout[]} */
+    let cutouts = [];
+    let prevCutout = null;
+    for (const individualCutout of sortedCutouts) {
+        if (prevCutout && prevCutout.bottom + mergingToleranceInPixel >= individualCutout.top) { 
+            prevCutout.top = Math.min(prevCutout.top, individualCutout.top);
+            prevCutout.bottom = Math.max(prevCutout.bottom, individualCutout.bottom);
+            const newPrevHeight = prevCutout.bottom - prevCutout.top;
+            prevCutout.div.style.height = `${newPrevHeight}px`;
+        }
+        else {
+            const newCutoutDiv = document.createElement("div");
+            const contextHeight = individualCutout.bottom - individualCutout.top;        
+            
+            // Main trick of the cutout generation: Set the "overflow" and "height" to show only a cut-out of
+            // the original. Below, we will scroll its content to the desired position.
+            newCutoutDiv.style.cssText 
+                = `display: block; overflow: hidden; height: ${contextHeight}px;`;
+
+            // Deep clone the original html element.
+            for (const child of originalHtmlElement.childNodes) {
+                newCutoutDiv.appendChild(child.cloneNode(true));
+            }
+
+            prevCutout = {div: newCutoutDiv, top: individualCutout.top, bottom: individualCutout.bottom};
+            cutouts.push(prevCutout);
+        }
+    }
+
+    return cutouts;
+}
+
+
+/**
+ * @param {Cutout[]} cutouts 
+ */
+function ScrollCutouts(cutouts)
+{
+    for (const cutout of cutouts) {
+        cutout.div.scroll({left: 0, top: cutout.top, behavior: "instant"});
+    }
+
+    // By assumption of the whole function, all images have already been loaded. Hence, the images' heights are valid above,
+    // and we should have scrolled to the correct position in the loop above. Nevertheless, somehow the browser's layout engine
+    // (and especially its "scroll anchoring" feature) can cause incorrect scrolling, especially if the browser's cache is 
+    // disabled. As a workaround, we apply the scrolling again in the next tick.
+    // https://stackoverflow.com/q/79424984/3740047
+    if (cutouts.length > 0) {
+        setTimeout(() => {
+            for (const cutout of cutouts) {
+                cutout?.div?.scroll({left: 0, top: cutout.top, behavior: "instant"});
+            }
+        }, 0);
+    }
 }
