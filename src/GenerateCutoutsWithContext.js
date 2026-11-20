@@ -62,7 +62,7 @@ export function DeepCloneCutouts(cutouts)
  * some specific html nodes in it + some context above and below each node. I.e. it creates new html nodes
  * that represent the context of the target nodes, where the size of the context is determined by the
  * `numContextLines` parameter (`numContextLines` above and and below, where each line is assumed to have
- * a height of `lineHeightInPixel`; the `lineHeightInPixel` can be queries via GetLineHeightInPixel()).
+ * a height of `lineHeightInPixel`; the `lineHeightInPixel` can be queried via GetLineHeightInPixel()).
  * The target nodes are identified by their html element names in `targetHtmlElementNames`, such as "ins"
  * or "del".
  * If cutouts overlap or are at most `mergingToleranceInPixel` pixels away from each other, they are merged.
@@ -117,11 +117,8 @@ export async function GenerateCutoutsWithContext(
     // contexts on successive lines.
     const numContextInPixel = numContextLines * lineHeightInPixel + 1;
 
-    /** @type {Cutout[]} */
-    let cutouts = [];
-
-    let prevCutout = null;
     const origTargetNodes = originalHtmlElement.querySelectorAll(targetHtmlElementNames.join(","));
+    let individualCutouts = [];
     for (const origTargetNode of origTargetNodes) {
         // Find the top and bottom of the target element.
         const origTargetNodeExtent = GetTopAndBottomExcludingMarginsOf(origTargetNode);
@@ -144,18 +141,28 @@ export async function GenerateCutoutsWithContext(
             curCutoutBottom = origHeight;
         }
 
-        const contextHeight = curCutoutBottom - curCutoutTop;        
-        
+        individualCutouts.push({top: curCutoutTop, bottom: curCutoutBottom});
+    }
+
+    // querySelectorAll() returns the elements in document order. Especially if tables are involved, later elements
+    // can have a top above the top of previous elements. For the merging below, we require elements sorted by top.
+    individualCutouts.sort((a, b) => a.top - b.top);
+
+    /** @type {Cutout[]} */
+    let cutouts = [];
+    let prevCutout = null;
+    for (const individualCutout of individualCutouts) {
         // Merge successive overlapping cutouts.
-        if (prevCutout && prevCutout.bottom + mergingToleranceInPixel >= curCutoutTop) { 
-            prevCutout.top = Math.min(prevCutout.top, curCutoutTop);
-            prevCutout.bottom = Math.max(prevCutout.bottom, curCutoutBottom);
+        if (prevCutout && prevCutout.bottom + mergingToleranceInPixel >= individualCutout.top) { 
+            prevCutout.top = Math.min(prevCutout.top, individualCutout.top);
+            prevCutout.bottom = Math.max(prevCutout.bottom, individualCutout.bottom);
             const newPrevHeight = prevCutout.bottom - prevCutout.top;
             prevCutout.div.style.height = `${newPrevHeight}px`;
         }
         else {
             const newCutoutDiv = document.createElement("div");
-
+            const contextHeight = individualCutout.bottom - individualCutout.top;        
+            
             // Main trick: Set the "overflow" and "height" to show only a cut-out of the original. Below, we will scroll
             // its content to the desired position.
             newCutoutDiv.style.cssText 
@@ -166,7 +173,7 @@ export async function GenerateCutoutsWithContext(
                 newCutoutDiv.appendChild(child.cloneNode(true));
             }
 
-            prevCutout = {div: newCutoutDiv, top: curCutoutTop, bottom: curCutoutBottom};
+            prevCutout = {div: newCutoutDiv, top: individualCutout.top, bottom: individualCutout.bottom};
             cutouts.push(prevCutout);
         }
     }
