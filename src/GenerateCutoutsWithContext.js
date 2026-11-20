@@ -120,10 +120,12 @@ export async function GenerateCutoutsWithContext(
     const origTargetNodes = originalHtmlElement.querySelectorAll(targetHtmlElementNames.join(","));
     let individualCutouts = [];
     for (const origTargetNode of origTargetNodes) {
-        // Find the top and bottom of the target element.
         const origTargetNodeExtent = GetTopAndBottomExcludingMarginsOf(origTargetNode);
-        const origTargetTop = origTargetNodeExtent.top || 0;
-        let origTargetBottom = origTargetNodeExtent.bottom || 0;
+        const origTargetTop = origTargetNodeExtent.top;
+        let origTargetBottom = origTargetNodeExtent.bottom;
+        if (origTargetTop === null || origTargetBottom === null) {
+            continue; // No proper layout, so we cannot sensibly compute a cutout.
+        }
 
         // If the target node is empty, ensure that we nevertheless show a meaningful context.
         origTargetBottom = Math.max(origTargetBottom, origTargetTop + lineHeightInPixel);
