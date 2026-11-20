@@ -189,11 +189,13 @@ export async function GenerateCutoutsWithContext(
     // (and especially its "scroll anchoring" feature) can cause incorrect scrolling, especially if the browser's cache is 
     // disabled. As a workaround, we apply the scrolling again in the next tick.
     // https://stackoverflow.com/q/79424984/3740047
-    setTimeout(() => {
-        for (const cutout of cutouts) {
-            cutout?.div?.scroll({left: 0, top: cutout.top, behavior: "instant"});
-        }
-    }, 0);
+    if (cutouts.length > 0) {
+        setTimeout(() => {
+            for (const cutout of cutouts) {
+                cutout?.div?.scroll({left: 0, top: cutout.top, behavior: "instant"});
+            }
+        }, 0);
+    }
 
     return {cutouts, originalHeight: origHeight};
 }
