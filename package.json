@@ -1,20 +1,20 @@
 {
   "name": "historydiff",
   "scripts": {
-    "build":         "set \"NODE_ENV=production\"  &&  webpack --config webpack.config.js --mode=production  && npx tfx-cli extension create",
-    "build-dev":     "                                 webpack --config webpack.config.js --mode=development && npx tfx-cli extension create --rev-version",
+    "build": "        set \"NODE_ENV=production\"  &&  webpack --config webpack.config.js --mode=production  && npx tfx-cli extension create",
+    "build-dev": "                                     webpack --config webpack.config.js --mode=development && npx tfx-cli extension create --rev-version",
     "build-dev-opt": "set \"NODE_ENV=production\"  &&  webpack --config webpack.config.js --mode=production  && npx tfx-cli extension create --rev-version"
   },
   "dependencies": {
-    "azure-devops-extension-api": "5.272.3",
-    "azure-devops-extension-sdk": "4.2.0",
+    "azure-devops-extension-api": "5.281.0",
+    "azure-devops-extension-sdk": "^4.2.0",
     "htmldiff": "github:Sedeniono/htmldiff.js#v3.0.1"
   },
   "devDependencies": {
-    "html-webpack-plugin": "5.6.7",
+    "html-webpack-plugin": "5.6.8",
     "license-webpack-plugin": "4.0.2",
     "svgo-loader": "5.0.0",
-    "webpack": "5.107.2",
-    "webpack-cli": "7.0.3"
+    "webpack": "5.113.0",
+    "webpack-cli": "7.3.1"
   }
 }
