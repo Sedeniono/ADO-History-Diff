@@ -125,14 +125,14 @@ function GetTopAndBottomExcludingMarginsOf(htmlNode)
     const htmlRect = htmlNode.getBoundingClientRect();
 
     // Note: E.g. for `<br>` elements, selectRect has all its values set to 0, but htmlRect has meaningful values.
-    let top = CombineValues(
+    const top = CombineValues(
         selectRect?.height > 0 ? selectRect.top : undefined, 
-        htmlRect?.height > 0 ? htmlRect.top : undefined, 
+        htmlRect?.height >= 0 ? htmlRect.top : undefined, 
         Math.min);
 
-    let bottom = CombineValues(
+    const bottom = CombineValues(
         selectRect?.height > 0 ? selectRect.bottom : undefined, 
-        htmlRect?.height > 0 ? htmlRect.bottom : undefined, 
+        htmlRect?.height >= 0 ? htmlRect.bottom : undefined, 
         Math.max);
 
     if (top === undefined || bottom === undefined || top === null || bottom === null) {
